@@ -46,3 +46,11 @@ jobs:
           args: release --clean
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Trigger game-server deploy
+        env:
+          GH_TOKEN: ${{ secrets.GAME_SERVER_DEPLOY_TOKEN }}
+        run: |
+          gh workflow run deploy.yml \
+            --repo hideA88/game-server \
+            -f service=game-watchdog
