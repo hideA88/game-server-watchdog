@@ -99,7 +99,7 @@ func (c *ContainerCommand) ExecuteGameStatus(serviceName string) (string, error)
 	}
 
 	var builder strings.Builder
-	builder.WriteString(fmt.Sprintf("🎮 **%s のステータス**\n\n", FormatServiceName(serviceName)))
+	fmt.Fprintf(&builder, "🎮 **%s のステータス**\n\n", FormatServiceName(serviceName))
 	c.addBasicInfo(&builder, targetContainer)
 
 	if strings.EqualFold(targetContainer.State, containerStateRunning) {

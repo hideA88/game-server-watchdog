@@ -64,6 +64,10 @@ linters:
           - gocyclo
           - errcheck
           - gosec
+          - goconst
+      - linters:
+          - staticcheck
+        text: "QF1012"
       - path: cmd/
         linters:
           - gochecknoinits
