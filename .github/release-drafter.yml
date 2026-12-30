@@ -1,0 +1,38 @@
+name-template: 'v$RESOLVED_VERSION'
+tag-template: 'v$RESOLVED_VERSION'
+change-template: '- $TITLE @$AUTHOR (#$NUMBER)'
+categories:
+  - title: 'New Features'
+    labels:
+      - 'feat'
+      - 'enhancement'
+  - title: 'Bug Fixes'
+    labels:
+      - 'fix'
+      - 'bug'
+  - title: 'Performance Improvements'
+    labels:
+      - 'perf'
+  - title: 'Code Refactoring'
+    labels:
+      - 'refactor'
+version-resolver:
+  major:
+    labels:
+      - 'major'
+  minor:
+    labels:
+      - 'minor'
+      - 'feat'
+  patch:
+    labels:
+      - 'patch'
+      - 'fix'
+  default: patch
+template: |
+  ## Game Server Watchdog v$RESOLVED_VERSION
+
+  ゲームサーバーを監視・管理するDiscord botの新しいリリースです。
+
+  ### Changes
+  $CHANGES

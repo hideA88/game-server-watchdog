@@ -14,6 +14,8 @@ import (
 	"github.com/hideA88/game-server-watchdog/pkg/system"
 )
 
+const helpCommandName = "help"
+
 // CommandHandler represents a command handler with its function
 type CommandHandler struct {
 	Cmd         command.Command
@@ -192,7 +194,7 @@ func (r *Router) Handle(s *discordgo.Session, m *discordgo.MessageCreate) {
 	// コマンドをパース（メンションのみの場合はhelpを表示）
 	commandName, args := ParseCommand(m.Content, mentionIDs)
 	if commandName == "" {
-		commandName = "help"
+		commandName = helpCommandName
 	}
 
 	// ゲーム専用チャンネルの場合はスコープ制御を適用
@@ -214,7 +216,7 @@ func (r *Router) Handle(s *discordgo.Session, m *discordgo.MessageCreate) {
 	if handler, exists := r.commands[commandName]; exists {
 		// インタラクティブコマンドの場合はコンポーネントも送信
 		var components []discordgo.MessageComponent
-		if commandName == "help" {
+		if commandName == helpCommandName {
 			components = buildAdminHelpComponents()
 		} else if interactiveCmd, ok := handler.Cmd.(interface {
 			GetComponents(args []string) ([]discordgo.MessageComponent, error)
@@ -252,26 +254,8 @@ func (r *Router) handleGameChannelCommand(
 	case "ping":
 		res, _ := r.ExecuteCommand("ping", nil)
 		_, _ = s.ChannelMessageSend(m.ChannelID, res)
-	case "help":
-		canControl := CanControlGameService(r.config, gameCfg, m.Author.ID, roleIDs)
-		helpMsg := fmt.Sprintf(
-			"**%s チャンネルで利用可能なコマンド:**\n"+
-				"`@ボット ping` - 応答確認\n"+
-				"`@ボット status` - %s の稼働状況を表示",
-			gameCfg.Service, gameCfg.Service,
-		)
-		if canControl {
-			helpMsg += fmt.Sprintf(
-				"\n`@ボット start` - %s を起動\n"+
-					"`@ボット stop` - %s を停止\n"+
-					"`@ボット restart` - %s を再起動",
-				gameCfg.Service, gameCfg.Service, gameCfg.Service,
-			)
-		}
-		_, _ = s.ChannelMessageSendComplex(m.ChannelID, &discordgo.MessageSend{
-			Content:    helpMsg,
-			Components: buildGameHelpComponents(gameCfg.Service, canControl),
-		})
+	case helpCommandName:
+		r.sendGameHelp(s, m, gameCfg, roleIDs)
 	case "status":
 		res, err := r.containerCmd.ExecuteGameStatus(gameCfg.Service)
 		if err != nil {
@@ -300,6 +284,33 @@ func (r *Router) handleGameChannelCommand(
 	default:
 		_, _ = s.ChannelMessageSend(m.ChannelID, "⚠️ このコマンドは管理チャンネルでのみ使用できます。")
 	}
+}
+
+func (r *Router) sendGameHelp(
+	s *discordgo.Session,
+	m *discordgo.MessageCreate,
+	gameCfg config.GameChannelConfig,
+	roleIDs []string,
+) {
+	canControl := CanControlGameService(r.config, gameCfg, m.Author.ID, roleIDs)
+	helpMsg := fmt.Sprintf(
+		"**%s チャンネルで利用可能なコマンド:**\n"+
+			"`@ボット ping` - 応答確認\n"+
+			"`@ボット status` - %s の稼働状況を表示",
+		gameCfg.Service, gameCfg.Service,
+	)
+	if canControl {
+		helpMsg += fmt.Sprintf(
+			"\n`@ボット start` - %s を起動\n"+
+				"`@ボット stop` - %s を停止\n"+
+				"`@ボット restart` - %s を再起動",
+			gameCfg.Service, gameCfg.Service, gameCfg.Service,
+		)
+	}
+	_, _ = s.ChannelMessageSendComplex(m.ChannelID, &discordgo.MessageSend{
+		Content:    helpMsg,
+		Components: buildGameHelpComponents(gameCfg.Service, canControl),
+	})
 }
 
 // HandleInteraction はDiscordのインタラクションイベントを処理
