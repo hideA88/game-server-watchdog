@@ -48,15 +48,19 @@ type Router struct {
 	config              *config.Config
 	commands            map[string]*CommandHandler
 	interactionHandlers []command.InteractionHandler
+	containerCmd        *command.ContainerCommand
+	stopTracker         *command.StopTracker
 }
 
 // NewRouter は新しいルーターを作成し、コマンドを登録
 func NewRouter(ctx context.Context, cfg *config.Config, monitor system.Monitor, compose docker.ComposeService) *Router {
+	stopTracker := command.NewStopTracker()
 	r := &Router{
 		ctx:                 ctx,
 		config:              cfg,
 		commands:            make(map[string]*CommandHandler),
 		interactionHandlers: []command.InteractionHandler{},
+		stopTracker:         stopTracker,
 	}
 
 	// コマンドを初期化して登録
@@ -64,15 +68,22 @@ func NewRouter(ctx context.Context, cfg *config.Config, monitor system.Monitor, 
 	helpCmd := command.NewHelpCommand()
 	statusCmd := command.NewStatusCommand(monitor)
 	monitorCmd := command.NewMonitorCommand(ctx, compose, monitor, cfg.DockerComposePath)
+	monitorCmd.SetStopTracker(stopTracker)
 	containerCmd := command.NewContainerCommand(compose, cfg.DockerComposePath)
+	startCmd := command.NewStartCommand(compose, cfg.DockerComposePath, stopTracker)
+	stopCmd := command.NewStopCommand(compose, cfg.DockerComposePath, stopTracker)
 	restartCmd := command.NewRestartCommand(compose, cfg.DockerComposePath)
+	restartCmd.SetStopTracker(stopTracker)
 	logsCmd := command.NewLogsCommand(compose, cfg.DockerComposePath)
+	r.containerCmd = containerCmd
 
 	r.RegisterCommand(pingCmd, sendMessage)
 	r.RegisterCommand(helpCmd, sendMessage)
 	r.RegisterCommand(statusCmd, sendMessage)
 	r.RegisterCommand(monitorCmd, sendMessage)
 	r.RegisterCommand(containerCmd, sendMessage)
+	r.RegisterCommand(startCmd, sendMessage)
+	r.RegisterCommand(stopCmd, sendMessage)
 	r.RegisterCommand(restartCmd, sendMessage)
 	r.RegisterCommand(logsCmd, sendMessage)
 
@@ -80,10 +91,18 @@ func NewRouter(ctx context.Context, cfg *config.Config, monitor system.Monitor, 
 	r.RegisterInteractionHandler(monitorCmd)
 
 	// helpコマンドに利用可能なコマンドを設定
-	commands := []command.Command{pingCmd, helpCmd, statusCmd, monitorCmd, containerCmd, restartCmd, logsCmd}
+	commands := []command.Command{
+		pingCmd, helpCmd, statusCmd, monitorCmd, containerCmd,
+		startCmd, stopCmd, restartCmd, logsCmd,
+	}
 	helpCmd.SetCommands(commands)
 
 	return r
+}
+
+// StopTracker はルーターが使用する意図的停止トラッカーを返します
+func (r *Router) StopTracker() *command.StopTracker {
+	return r.stopTracker
 }
 
 // RegisterCommand はコマンドを登録
@@ -162,7 +181,8 @@ func (r *Router) Handle(s *discordgo.Session, m *discordgo.MessageCreate) {
 	}
 
 	// アクセス権限チェック
-	if !IsAuthorized(r.config, m.ChannelID, m.Author.ID) {
+	roleIDs := extractMemberRoles(m.Member)
+	if !IsAuthorizedWithRoles(r.config, m.ChannelID, m.Author.ID, roleIDs) {
 		logger.Warn(r.ctx, "Unauthorized access attempt",
 			logging.String("user_id", m.Author.ID),
 			logging.String("channel_id", m.ChannelID))
@@ -170,13 +190,20 @@ func (r *Router) Handle(s *discordgo.Session, m *discordgo.MessageCreate) {
 	}
 
 	// コマンドをパース
-	command, args := ParseCommand(m.Content, mentionIDs)
-	if command == "" {
+	commandName, args := ParseCommand(m.Content, mentionIDs)
+	if commandName == "" {
+		return
+	}
+
+	// ゲーム専用チャンネルの場合はスコープ制御を適用
+	scope, gameCfg := ResolveChannelScope(r.config, m.ChannelID)
+	if scope == ScopeGame {
+		r.handleGameChannelCommand(s, m, gameCfg, commandName, args, roleIDs)
 		return
 	}
 
 	// コマンドを実行
-	result, err := r.ExecuteCommand(command, args)
+	result, err := r.ExecuteCommand(commandName, args)
 	if err != nil {
 		logger.Error(r.ctx, "コマンド実行エラー", logging.ErrorField(err))
 		_, _ = s.ChannelMessageSend(m.ChannelID, err.Error())
@@ -184,7 +211,7 @@ func (r *Router) Handle(s *discordgo.Session, m *discordgo.MessageCreate) {
 	}
 
 	// 結果を送信
-	if handler, exists := r.commands[command]; exists {
+	if handler, exists := r.commands[commandName]; exists {
 		// インタラクティブコマンドの場合はコンポーネントも送信
 		var components []discordgo.MessageComponent
 		if interactiveCmd, ok := handler.Cmd.(interface {
@@ -202,6 +229,67 @@ func (r *Router) Handle(s *discordgo.Session, m *discordgo.MessageCreate) {
 	}
 }
 
+func extractMemberRoles(member *discordgo.Member) []string {
+	if member == nil {
+		return nil
+	}
+	return member.Roles
+}
+
+func (r *Router) handleGameChannelCommand(
+	s *discordgo.Session,
+	m *discordgo.MessageCreate,
+	gameCfg config.GameChannelConfig,
+	commandName string,
+	args []string,
+	roleIDs []string,
+) {
+	logger := logging.FromContext(r.ctx)
+
+	switch commandName {
+	case "ping":
+		res, _ := r.ExecuteCommand("ping", nil)
+		_, _ = s.ChannelMessageSend(m.ChannelID, res)
+	case "help":
+		helpMsg := fmt.Sprintf(
+			"**%s チャンネルで利用可能なコマンド:**\n"+
+				"`@ボット status` - %s の稼働状況を表示\n"+
+				"`@ボット start` - %s を起動（管理者/部長のみ）\n"+
+				"`@ボット stop` - %s を停止（管理者/部長のみ）\n"+
+				"`@ボット restart` - %s を再起動（管理者/部長のみ）",
+			gameCfg.Service, gameCfg.Service, gameCfg.Service, gameCfg.Service, gameCfg.Service,
+		)
+		_, _ = s.ChannelMessageSend(m.ChannelID, helpMsg)
+	case "status":
+		res, err := r.containerCmd.ExecuteGameStatus(gameCfg.Service)
+		if err != nil {
+			logger.Error(r.ctx, "ゲームステータス取得エラー", logging.ErrorField(err))
+			_, _ = s.ChannelMessageSend(m.ChannelID, err.Error())
+			return
+		}
+		_, _ = s.ChannelMessageSend(m.ChannelID, res)
+	case "start", "stop", "restart":
+		if !CanControlGameService(r.config, gameCfg, m.Author.ID, roleIDs) {
+			_, _ = s.ChannelMessageSend(m.ChannelID, "⛔ この操作は管理者または各部の部長のみ実行できます。")
+			return
+		}
+		if len(args) > 0 && args[0] != gameCfg.Service {
+			msg := fmt.Sprintf("⚠️ このチャンネルでは `%s` のみ操作できます。", gameCfg.Service)
+			_, _ = s.ChannelMessageSend(m.ChannelID, msg)
+			return
+		}
+		res, err := r.ExecuteCommand(commandName, []string{gameCfg.Service})
+		if err != nil {
+			logger.Error(r.ctx, "ゲーム操作コマンドエラー", logging.ErrorField(err))
+			_, _ = s.ChannelMessageSend(m.ChannelID, err.Error())
+			return
+		}
+		_, _ = s.ChannelMessageSend(m.ChannelID, res)
+	default:
+		_, _ = s.ChannelMessageSend(m.ChannelID, "⚠️ このコマンドは管理チャンネルでのみ使用できます。")
+	}
+}
+
 // HandleInteraction はDiscordのインタラクションイベントを処理
 func (r *Router) HandleInteraction(s *discordgo.Session, i *discordgo.InteractionCreate) {
 	logger := logging.FromContext(r.ctx)
@@ -212,9 +300,17 @@ func (r *Router) HandleInteraction(s *discordgo.Session, i *discordgo.Interactio
 	}
 
 	// アクセス権限チェック
-	if !IsAuthorized(r.config, i.ChannelID, i.Member.User.ID) {
+	var userID string
+	var roleIDs []string
+	if i.Member != nil {
+		roleIDs = i.Member.Roles
+		if i.Member.User != nil {
+			userID = i.Member.User.ID
+		}
+	}
+	if !IsAuthorizedWithRoles(r.config, i.ChannelID, userID, roleIDs) {
 		logger.Warn(r.ctx, "Unauthorized interaction",
-			logging.String("user_id", i.Member.User.ID),
+			logging.String("user_id", userID),
 			logging.String("channel_id", i.ChannelID))
 		err := s.InteractionRespond(i.Interaction, &discordgo.InteractionResponse{
 			Type: discordgo.InteractionResponseChannelMessageWithSource,

@@ -88,6 +88,27 @@ func (c *ContainerCommand) Execute(args []string) (string, error) {
 	return builder.String(), nil
 }
 
+// ExecuteGameStatus はゲーム専用チャンネル向けに単一サービスの簡易ステータスを返します
+func (c *ContainerCommand) ExecuteGameStatus(serviceName string) (string, error) {
+	targetContainer, err := c.findContainer(serviceName)
+	if err != nil {
+		return "", err
+	}
+	if targetContainer == nil {
+		return fmt.Sprintf("❌ サービス '%s' が見つかりません", serviceName), nil
+	}
+
+	var builder strings.Builder
+	builder.WriteString(fmt.Sprintf("🎮 **%s のステータス**\n\n", FormatServiceName(serviceName)))
+	c.addBasicInfo(&builder, targetContainer)
+
+	if strings.EqualFold(targetContainer.State, containerStateRunning) {
+		c.addResourceInfo(&builder, targetContainer)
+	}
+
+	return builder.String(), nil
+}
+
 // findContainer は指定されたサービス名のコンテナを検索する
 func (c *ContainerCommand) findContainer(serviceName string) (*docker.ContainerInfo, error) {
 	containers, err := c.compose.ListContainers(c.composePath)

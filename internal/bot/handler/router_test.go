@@ -26,8 +26,8 @@ func TestNewRouter(t *testing.T) {
 				AllowedChannelIDs: []string{},
 				AllowedUserIDs:    []string{},
 			},
-			wantCommands:            []string{"ping", "help", "status", "monitor", "container", "restart", "logs"},
-			wantCommandCount:        7,
+			wantCommands:            []string{"ping", "help", "status", "monitor", "container", "start", "stop", "restart", "logs"},
+			wantCommandCount:        9,
 			wantInteractionHandlers: 1,
 		},
 	}

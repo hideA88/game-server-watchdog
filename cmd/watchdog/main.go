@@ -10,6 +10,7 @@ import (
 
 	"github.com/hideA88/game-server-watchdog/config"
 	"github.com/hideA88/game-server-watchdog/internal/bot"
+	"github.com/hideA88/game-server-watchdog/internal/watchdog"
 	"github.com/hideA88/game-server-watchdog/pkg/docker"
 	"github.com/hideA88/game-server-watchdog/pkg/logging"
 	"github.com/hideA88/game-server-watchdog/pkg/system"
@@ -88,6 +89,14 @@ func main() { //nolint:funlen // DI/初期化処理のため長い関数を許�
 		os.Exit(1)
 	}
 	defer discordBot.Stop()
+
+	// 定期監視ループの起動
+	watchCtx, cancelWatch := context.WithCancel(ctx)
+	defer cancelWatch()
+	if cfg.WatchdogEnabled {
+		watcher := watchdog.NewWatcher(cfg, monitor, compose, discordBot, discordBot.StopTracker())
+		go watcher.Start(watchCtx)
+	}
 
 	// Docker APIクライアントのクリーンアップ
 	defer func() {

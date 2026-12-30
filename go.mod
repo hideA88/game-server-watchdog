@@ -1,6 +1,6 @@
 module github.com/hideA88/game-server-watchdog
 
-go 1.24.2
+go 1.26.3
 
 require (
 	github.com/bwmarrin/discordgo v0.28.1

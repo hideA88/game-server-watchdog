@@ -47,7 +47,13 @@ type MonitorCommand struct {
 	monitor           system.Monitor
 	composePath       string
 	serviceOperations *sync.Map // サービス名をキーとした操作ロック
+	stopTracker       *StopTracker
 	ctx               context.Context
+}
+
+// SetStopTracker は意図的停止トラッカーを設定します
+func (c *MonitorCommand) SetStopTracker(tracker *StopTracker) {
+	c.stopTracker = tracker
 }
 
 // NewMonitorCommand creates a new MonitorCommand
@@ -500,12 +506,17 @@ func (c *MonitorCommand) executeServiceOperation(
 	go func() {
 		defer close(done)
 		if isStart {
+			c.stopTracker.ClearStopped(serviceName)
 			result.Err = c.compose.StartService(c.composePath, serviceName)
 			formattedName := FormatServiceName(serviceName)
 			result.SuccessMessage = fmt.Sprintf("✅ %s を起動しました！", formattedName)
 			result.ErrorPrefix = "起動"
 		} else {
+			c.stopTracker.MarkStopped(serviceName)
 			result.Err = c.compose.StopService(c.composePath, serviceName)
+			if result.Err != nil {
+				c.stopTracker.ClearStopped(serviceName)
+			}
 			formattedName := FormatServiceName(serviceName)
 			result.SuccessMessage = fmt.Sprintf("🛑 %s を停止しました。", formattedName)
 			result.ErrorPrefix = "停止"

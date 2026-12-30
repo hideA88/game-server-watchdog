@@ -12,6 +12,12 @@ type RestartCommand struct {
 	compose           docker.ComposeService
 	composePath       string
 	serviceOperations *sync.Map // サービス名をキーとした操作ロック
+	stopTracker       *StopTracker
+}
+
+// SetStopTracker は意図的停止トラッカーを設定します
+func (c *RestartCommand) SetStopTracker(tracker *StopTracker) {
+	c.stopTracker = tracker
 }
 
 // NewRestartCommand creates a new RestartCommand
@@ -69,6 +75,7 @@ func (c *RestartCommand) Execute(args []string) (string, error) {
 	}
 
 	// 再起動を実行
+	c.stopTracker.ClearStopped(serviceName)
 	err = c.compose.RestartContainer(c.composePath, serviceName)
 	if err != nil {
 		return fmt.Sprintf("❌ %s の再起動に失敗しました: %v", FormatServiceName(serviceName), err), nil

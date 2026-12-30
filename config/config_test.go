@@ -564,3 +564,96 @@ func TestConfig_Validate(t *testing.T) {
 		})
 	}
 }
+
+func TestParseGameChannels(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name    string
+		raw     string
+		want    []GameChannelConfig
+		wantErr bool
+	}{
+		{
+			name: "空文字",
+			raw:  "",
+			want: nil,
+		},
+		{
+			name: "簡易形式（ロール指定あり）",
+			raw:  "1554726891397713960:minecraft:1587786665282502666|1587786665282502667,1528319020665802802:palworld",
+			want: []GameChannelConfig{
+				{
+					ChannelID:       "1554726891397713960",
+					Service:         "minecraft",
+					OperatorRoleIDs: []string{"1587786665282502666", "1587786665282502667"},
+				},
+				{
+					ChannelID: "1528319020665802802",
+					Service:   "palworld",
+				},
+			},
+		},
+		{
+			name: "JSON形式",
+			raw:  `[{"channel_id":"1554726891397713960","service":"minecraft","operator_role_ids":["1587786665282502666"],"operator_user_ids":["123456789012345678"]}]`,
+			want: []GameChannelConfig{
+				{
+					ChannelID:       "1554726891397713960",
+					Service:         "minecraft",
+					OperatorRoleIDs: []string{"1587786665282502666"},
+					OperatorUserIDs: []string{"123456789012345678"},
+				},
+			},
+		},
+		{
+			name:    "不正な簡易形式",
+			raw:     "1554726891397713960",
+			wantErr: true,
+		},
+		{
+			name:    "不正なJSON形式",
+			raw:     "[{invalid",
+			wantErr: true,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			got, err := parseGameChannels(tt.raw)
+			if (err != nil) != tt.wantErr {
+				t.Errorf("parseGameChannels() error = %v, wantErr %v", err, tt.wantErr)
+				return
+			}
+			if !reflect.DeepEqual(got, tt.want) {
+				t.Errorf("parseGameChannels() = %+v, want %+v", got, tt.want)
+			}
+		})
+	}
+}
+
+func TestConfig_EffectiveWatchdogDefaults(t *testing.T) {
+	t.Parallel()
+	cfg := &Config{}
+	if cfg.EffectiveWatchdogCheckInterval() != defaultWatchdogCheckInterval {
+		t.Errorf("EffectiveWatchdogCheckInterval() = %v, want %v", cfg.EffectiveWatchdogCheckInterval(), defaultWatchdogCheckInterval)
+	}
+	if cfg.EffectiveWatchdogCPUThreshold() != defaultWatchdogCPUThreshold {
+		t.Errorf("EffectiveWatchdogCPUThreshold() = %v, want %v", cfg.EffectiveWatchdogCPUThreshold(), defaultWatchdogCPUThreshold)
+	}
+	if cfg.EffectiveWatchdogMemThreshold() != defaultWatchdogMemThreshold {
+		t.Errorf("EffectiveWatchdogMemThreshold() = %v, want %v", cfg.EffectiveWatchdogMemThreshold(), defaultWatchdogMemThreshold)
+	}
+	if cfg.EffectiveWatchdogDiskThreshold() != defaultWatchdogDiskThreshold {
+		t.Errorf("EffectiveWatchdogDiskThreshold() = %v, want %v", cfg.EffectiveWatchdogDiskThreshold(), defaultWatchdogDiskThreshold)
+	}
+	if cfg.EffectiveWatchdogAlertCooldown() != defaultWatchdogAlertCooldown {
+		t.Errorf("EffectiveWatchdogAlertCooldown() = %v, want %v", cfg.EffectiveWatchdogAlertCooldown(), defaultWatchdogAlertCooldown)
+	}
+	if cfg.EffectiveWatchdogMaxRestarts() != defaultWatchdogMaxRestarts {
+		t.Errorf("EffectiveWatchdogMaxRestarts() = %v, want %v", cfg.EffectiveWatchdogMaxRestarts(), defaultWatchdogMaxRestarts)
+	}
+	if cfg.EffectiveWatchdogRestartWindow() != defaultWatchdogRestartWindow {
+		t.Errorf("EffectiveWatchdogRestartWindow() = %v, want %v", cfg.EffectiveWatchdogRestartWindow(), defaultWatchdogRestartWindow)
+	}
+}
