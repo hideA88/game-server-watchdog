@@ -72,7 +72,7 @@ func (c *ContainerCommand) Execute(args []string) (string, error) {
 	builder.WriteString(fmt.Sprintf("📦 **%s の詳細情報**\n\n", FormatServiceName(serviceName)))
 
 	// 基本情報を追加
-	c.addBasicInfo(&builder, targetContainer)
+	c.addBasicInfo(&builder, targetContainer, true)
 
 	// 実行中の場合はリソース使用状況を表示
 	if strings.EqualFold(targetContainer.State, containerStateRunning) {
@@ -100,7 +100,7 @@ func (c *ContainerCommand) ExecuteGameStatus(serviceName string) (string, error)
 
 	var builder strings.Builder
 	fmt.Fprintf(&builder, "🎮 **%s のステータス**\n\n", FormatServiceName(serviceName))
-	c.addBasicInfo(&builder, targetContainer)
+	c.addBasicInfo(&builder, targetContainer, false)
 
 	if strings.EqualFold(targetContainer.State, containerStateRunning) {
 		c.addResourceInfo(&builder, targetContainer)
@@ -128,10 +128,20 @@ func (c *ContainerCommand) findContainer(serviceName string) (*docker.ContainerI
 }
 
 // addBasicInfo は基本情報を追加する
-func (c *ContainerCommand) addBasicInfo(builder *strings.Builder, container *docker.ContainerInfo) {
+func (c *ContainerCommand) addBasicInfo(
+	builder *strings.Builder,
+	container *docker.ContainerInfo,
+	includeInfraDetails bool,
+) {
 	builder.WriteString("**基本情報**\n")
 	fmt.Fprintf(builder, "- コンテナ名: %s\n", container.Name)
-	fmt.Fprintf(builder, "- コンテナID: %s\n", container.ID[:12])
+	if includeInfraDetails {
+		shortID := container.ID
+		if len(shortID) > 12 {
+			shortID = shortID[:12]
+		}
+		fmt.Fprintf(builder, "- コンテナID: %s\n", shortID)
+	}
 
 	// 状態
 	statusIcon := GetStatusIcon(container.State)
@@ -146,8 +156,8 @@ func (c *ContainerCommand) addBasicInfo(builder *strings.Builder, container *doc
 		fmt.Fprintf(builder, "- ヘルス: %s %s\n", healthIcon, container.HealthStatus)
 	}
 
-	// ポート
-	if len(container.Ports) > 0 {
+	// ポート（管理チャンネル向けのみ表示）
+	if includeInfraDetails && len(container.Ports) > 0 {
 		fmt.Fprintf(builder, "- ポート: %s\n", strings.Join(container.Ports, ", "))
 	}
 }
