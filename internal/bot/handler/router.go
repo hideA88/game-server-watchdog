@@ -4,11 +4,13 @@ import (
 	"context"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/bwmarrin/discordgo"
 
 	"github.com/hideA88/game-server-watchdog/config"
 	"github.com/hideA88/game-server-watchdog/internal/bot/command"
+	"github.com/hideA88/game-server-watchdog/internal/bot/usermsg"
 	"github.com/hideA88/game-server-watchdog/pkg/docker"
 	"github.com/hideA88/game-server-watchdog/pkg/logging"
 	"github.com/hideA88/game-server-watchdog/pkg/system"
@@ -48,6 +50,8 @@ func sendMessage(
 type Router struct {
 	ctx                 context.Context
 	config              *config.Config
+	monitor             system.Monitor
+	compose             docker.ComposeService
 	commands            map[string]*CommandHandler
 	interactionHandlers []command.InteractionHandler
 	containerCmd        *command.ContainerCommand
@@ -60,6 +64,8 @@ func NewRouter(ctx context.Context, cfg *config.Config, monitor system.Monitor, 
 	r := &Router{
 		ctx:                 ctx,
 		config:              cfg,
+		monitor:             monitor,
+		compose:             compose,
 		commands:            make(map[string]*CommandHandler),
 		interactionHandlers: []command.InteractionHandler{},
 		stopTracker:         stopTracker,
@@ -120,9 +126,7 @@ func (r *Router) RegisterInteractionHandler(handler command.InteractionHandler) 
 	r.interactionHandlers = append(r.interactionHandlers, handler)
 }
 
-// ParseCommand はメッセージからメンションを削除してコマンドと引数を抽出
-func ParseCommand(content string, mentions []string) (command string, args []string) {
-	// メンション部分を削除
+func stripMentions(content string, mentions []string) string {
 	cleanContent := strings.TrimSpace(content)
 	for _, userID := range mentions {
 		mention := "<@" + userID + ">"
@@ -130,7 +134,12 @@ func ParseCommand(content string, mentions []string) (command string, args []str
 		mention = "<@!" + userID + ">"
 		cleanContent = strings.ReplaceAll(cleanContent, mention, "")
 	}
-	cleanContent = strings.TrimSpace(cleanContent)
+	return strings.TrimSpace(cleanContent)
+}
+
+// ParseCommand はメッセージからメンションを削除してコマンドと引数を抽出
+func ParseCommand(content string, mentions []string) (command string, args []string) {
+	cleanContent := stripMentions(content, mentions)
 
 	// コマンドと引数を分割
 	parts := strings.Fields(cleanContent)
@@ -191,16 +200,42 @@ func (r *Router) Handle(s *discordgo.Session, m *discordgo.MessageCreate) {
 		return
 	}
 
-	// コマンドをパース（メンションのみの場合はhelpを表示）
+	// コマンドをパース
 	commandName, args := ParseCommand(m.Content, mentionIDs)
-	if commandName == "" {
-		commandName = helpCommandName
-	}
+	mentionText := stripMentions(m.Content, mentionIDs)
 
 	// ゲーム専用チャンネルの場合はスコープ制御を適用
 	scope, gameCfg := ResolveChannelScope(r.config, m.ChannelID)
+	if commandName == "" {
+		if scope == ScopeGame {
+			r.sendGameMentionReply(s, m, gameCfg, roleIDs, mentionText)
+		} else {
+			r.sendAdminMentionReply(s, m, mentionText)
+		}
+		return
+	}
+
 	if scope == ScopeGame {
-		r.handleGameChannelCommand(s, m, gameCfg, commandName, args, roleIDs)
+		r.handleGameChannelCommand(s, m, gameCfg, commandName, args, roleIDs, mentionText)
+		return
+	}
+
+	r.handleAdminCommand(s, m, commandName, args, mentionText)
+}
+
+func (r *Router) handleAdminCommand(
+	s *discordgo.Session,
+	m *discordgo.MessageCreate,
+	commandName string,
+	args []string,
+	mentionText string,
+) {
+	logger := logging.FromContext(r.ctx)
+
+	// 未登録コマンド（雑談・呼びかけ）は人格応答＋ボタンを返す
+	handler, exists := r.commands[commandName]
+	if !exists {
+		r.sendAdminMentionReply(s, m, mentionText)
 		return
 	}
 
@@ -212,24 +247,21 @@ func (r *Router) Handle(s *discordgo.Session, m *discordgo.MessageCreate) {
 		return
 	}
 
-	// 結果を送信
-	if handler, exists := r.commands[commandName]; exists {
-		// インタラクティブコマンドの場合はコンポーネントも送信
-		var components []discordgo.MessageComponent
-		if commandName == helpCommandName {
-			components = buildAdminHelpComponents()
-		} else if interactiveCmd, ok := handler.Cmd.(interface {
-			GetComponents(args []string) ([]discordgo.MessageComponent, error)
-		}); ok {
-			if comps, err := interactiveCmd.GetComponents(args); err == nil {
-				components = comps
-			}
+	// インタラクティブコマンドの場合はコンポーネントも送信
+	var components []discordgo.MessageComponent
+	if commandName == helpCommandName {
+		components = buildAdminHelpComponents()
+	} else if interactiveCmd, ok := handler.Cmd.(interface {
+		GetComponents(args []string) ([]discordgo.MessageComponent, error)
+	}); ok {
+		if comps, err := interactiveCmd.GetComponents(args); err == nil {
+			components = comps
 		}
+	}
 
-		if _, err := handler.SendMsgFunc(s, m, result, components); err != nil {
-			logger.Error(r.ctx, "メッセージの送信に失敗しました", logging.ErrorField(err))
-			_, _ = s.ChannelMessageSend(m.ChannelID, "メッセージの送信中にエラーが発生しました。")
-		}
+	if _, err := handler.SendMsgFunc(s, m, result, components); err != nil {
+		logger.Error(r.ctx, "メッセージの送信に失敗しました", logging.ErrorField(err))
+		_, _ = s.ChannelMessageSend(m.ChannelID, "メッセージの送信中にエラーが発生しました。")
 	}
 }
 
@@ -247,6 +279,7 @@ func (r *Router) handleGameChannelCommand(
 	commandName string,
 	args []string,
 	roleIDs []string,
+	mentionText string,
 ) {
 	logger := logging.FromContext(r.ctx)
 
@@ -282,8 +315,89 @@ func (r *Router) handleGameChannelCommand(
 		}
 		_, _ = s.ChannelMessageSend(m.ChannelID, res)
 	default:
-		_, _ = s.ChannelMessageSend(m.ChannelID, "⚠️ このコマンドは管理チャンネルでのみ使用できます。")
+		if isAdminOnlyCommand(commandName) {
+			_, _ = s.ChannelMessageSend(m.ChannelID, "⚠️ このコマンドは管理チャンネルでのみ使用できます。")
+			return
+		}
+		r.sendGameMentionReply(s, m, gameCfg, roleIDs, mentionText)
 	}
+}
+
+func isAdminOnlyCommand(commandName string) bool {
+	switch commandName {
+	case "monitor", "container", "logs":
+		return true
+	default:
+		return false
+	}
+}
+
+func (r *Router) buildMentionContext(text string, service string, canControl bool) usermsg.MentionContext {
+	ctx := usermsg.MentionContext{
+		Text:       text,
+		Service:    service,
+		CanControl: canControl,
+		Now:        time.Now(),
+	}
+
+	if service == "" {
+		if r.monitor != nil {
+			if info, err := r.monitor.GetSystemInfo(); err == nil && info != nil {
+				threshold := usermsg.HighLoadThresholdPercent()
+				ctx.SystemHighLoad = info.CPUUsagePercent >= threshold || info.MemoryUsedPercent >= threshold
+			}
+		}
+		if r.compose != nil && r.config != nil {
+			if containers, err := r.compose.ListContainers(r.config.DockerComposePath); err == nil {
+				for _, c := range containers {
+					if c.State != "running" {
+						ctx.StoppedContainers++
+					}
+				}
+			}
+		}
+		return ctx
+	}
+
+	if r.compose != nil && r.config != nil {
+		if containers, err := r.compose.ListContainers(r.config.DockerComposePath); err == nil {
+			for _, c := range containers {
+				if c.Service == service {
+					running := c.State == "running"
+					ctx.GameRunning = &running
+					break
+				}
+			}
+		}
+	}
+	return ctx
+}
+
+func (r *Router) sendAdminMentionReply(
+	s *discordgo.Session,
+	m *discordgo.MessageCreate,
+	mentionText string,
+) {
+	reply := usermsg.BuildMentionReply(r.buildMentionContext(mentionText, "", true))
+	_, _ = s.ChannelMessageSendComplex(m.ChannelID, &discordgo.MessageSend{
+		Content:    reply,
+		Components: buildAdminHelpComponents(),
+	})
+}
+
+func (r *Router) sendGameMentionReply(
+	s *discordgo.Session,
+	m *discordgo.MessageCreate,
+	gameCfg config.GameChannelConfig,
+	roleIDs []string,
+	mentionText string,
+) {
+	canControl := CanControlGameService(r.config, gameCfg, m.Author.ID, roleIDs)
+	reply := usermsg.BuildMentionReply(r.buildMentionContext(mentionText, gameCfg.Service, canControl))
+	_, _ = s.ChannelMessageSendComplex(m.ChannelID, &discordgo.MessageSend{
+		Content:    reply,
+		Components: buildGameHelpComponents(gameCfg.Service, canControl),
+	})
 }
 
 func (r *Router) sendGameHelp(

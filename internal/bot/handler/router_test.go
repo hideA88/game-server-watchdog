@@ -307,3 +307,121 @@ func TestRouter_ExecuteCommand(t *testing.T) {
 		})
 	}
 }
+
+func TestIsAdminOnlyCommand(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name        string
+		commandName string
+		want        bool
+	}{
+		{name: "monitorは管理専用", commandName: "monitor", want: true},
+		{name: "containerは管理専用", commandName: "container", want: true},
+		{name: "logsは管理専用", commandName: "logs", want: true},
+		{name: "雑談テキストは管理専用ではない", commandName: "おはよう", want: false},
+		{name: "statusは管理専用ではない", commandName: "status", want: false},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			if got := isAdminOnlyCommand(tt.commandName); got != tt.want {
+				t.Errorf("isAdminOnlyCommand(%q) = %v, want %v", tt.commandName, got, tt.want)
+			}
+		})
+	}
+}
+
+func TestRouter_BuildMentionContext(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name               string
+		monitor            system.Monitor
+		compose            docker.ComposeService
+		service            string
+		canControl         bool
+		wantHighLoad       bool
+		wantStopped        int
+		wantGameRunningNil bool
+		wantGameRunning    bool
+	}{
+		{
+			name: "管理チャンネル: 高負荷かつ停止中コンテナあり",
+			monitor: &system.MockMonitor{
+				SystemInfo: &system.SystemInfo{
+					CPUUsagePercent:   85.0,
+					MemoryUsedPercent: 40.0,
+				},
+			},
+			compose: &docker.MockComposeService{
+				ListContainersFunc: func(_ string) ([]docker.ContainerInfo, error) {
+					return []docker.ContainerInfo{
+						{Service: "minecraft", State: "running"},
+						{Service: "palworld", State: "exited"},
+					}, nil
+				},
+			},
+			service:            "",
+			canControl:         true,
+			wantHighLoad:       true,
+			wantStopped:        1,
+			wantGameRunningNil: true,
+		},
+		{
+			name: "ゲームチャンネル: 対象サービスが稼働中",
+			compose: &docker.MockComposeService{
+				ListContainersFunc: func(_ string) ([]docker.ContainerInfo, error) {
+					return []docker.ContainerInfo{
+						{Service: "minecraft", State: "running"},
+						{Service: "palworld", State: "exited"},
+					}, nil
+				},
+			},
+			service:            "minecraft",
+			canControl:         true,
+			wantGameRunningNil: false,
+			wantGameRunning:    true,
+		},
+		{
+			name: "ゲームチャンネル: 対象サービスが停止中",
+			compose: &docker.MockComposeService{
+				ListContainersFunc: func(_ string) ([]docker.ContainerInfo, error) {
+					return []docker.ContainerInfo{
+						{Service: "palworld", State: "exited"},
+					}, nil
+				},
+			},
+			service:            "palworld",
+			canControl:         false,
+			wantGameRunningNil: false,
+			wantGameRunning:    false,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			router := NewRouter(context.Background(), &config.Config{DockerComposePath: "compose.yml"}, tt.monitor, tt.compose)
+			got := router.buildMentionContext("調子どう", tt.service, tt.canControl)
+
+			if got.SystemHighLoad != tt.wantHighLoad {
+				t.Errorf("SystemHighLoad = %v, want %v", got.SystemHighLoad, tt.wantHighLoad)
+			}
+			if got.StoppedContainers != tt.wantStopped {
+				t.Errorf("StoppedContainers = %d, want %d", got.StoppedContainers, tt.wantStopped)
+			}
+			if tt.wantGameRunningNil {
+				if got.GameRunning != nil {
+					t.Errorf("GameRunning = %v, want nil", *got.GameRunning)
+				}
+			} else {
+				if got.GameRunning == nil {
+					t.Fatal("GameRunning = nil, want non-nil")
+				}
+				if *got.GameRunning != tt.wantGameRunning {
+					t.Errorf("GameRunning = %v, want %v", *got.GameRunning, tt.wantGameRunning)
+				}
+			}
+		})
+	}
+}
