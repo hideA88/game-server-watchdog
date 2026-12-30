@@ -189,10 +189,10 @@ func (r *Router) Handle(s *discordgo.Session, m *discordgo.MessageCreate) {
 		return
 	}
 
-	// コマンドをパース
+	// コマンドをパース（メンションのみの場合はhelpを表示）
 	commandName, args := ParseCommand(m.Content, mentionIDs)
 	if commandName == "" {
-		return
+		commandName = "help"
 	}
 
 	// ゲーム専用チャンネルの場合はスコープ制御を適用
@@ -214,7 +214,9 @@ func (r *Router) Handle(s *discordgo.Session, m *discordgo.MessageCreate) {
 	if handler, exists := r.commands[commandName]; exists {
 		// インタラクティブコマンドの場合はコンポーネントも送信
 		var components []discordgo.MessageComponent
-		if interactiveCmd, ok := handler.Cmd.(interface {
+		if commandName == "help" {
+			components = buildAdminHelpComponents()
+		} else if interactiveCmd, ok := handler.Cmd.(interface {
 			GetComponents(args []string) ([]discordgo.MessageComponent, error)
 		}); ok {
 			if comps, err := interactiveCmd.GetComponents(args); err == nil {
@@ -251,15 +253,25 @@ func (r *Router) handleGameChannelCommand(
 		res, _ := r.ExecuteCommand("ping", nil)
 		_, _ = s.ChannelMessageSend(m.ChannelID, res)
 	case "help":
+		canControl := CanControlGameService(r.config, gameCfg, m.Author.ID, roleIDs)
 		helpMsg := fmt.Sprintf(
 			"**%s チャンネルで利用可能なコマンド:**\n"+
-				"`@ボット status` - %s の稼働状況を表示\n"+
-				"`@ボット start` - %s を起動（管理者/部長のみ）\n"+
-				"`@ボット stop` - %s を停止（管理者/部長のみ）\n"+
-				"`@ボット restart` - %s を再起動（管理者/部長のみ）",
-			gameCfg.Service, gameCfg.Service, gameCfg.Service, gameCfg.Service, gameCfg.Service,
+				"`@ボット ping` - 応答確認\n"+
+				"`@ボット status` - %s の稼働状況を表示",
+			gameCfg.Service, gameCfg.Service,
 		)
-		_, _ = s.ChannelMessageSend(m.ChannelID, helpMsg)
+		if canControl {
+			helpMsg += fmt.Sprintf(
+				"\n`@ボット start` - %s を起動\n"+
+					"`@ボット stop` - %s を停止\n"+
+					"`@ボット restart` - %s を再起動",
+				gameCfg.Service, gameCfg.Service, gameCfg.Service,
+			)
+		}
+		_, _ = s.ChannelMessageSendComplex(m.ChannelID, &discordgo.MessageSend{
+			Content:    helpMsg,
+			Components: buildGameHelpComponents(gameCfg.Service, canControl),
+		})
 	case "status":
 		res, err := r.containerCmd.ExecuteGameStatus(gameCfg.Service)
 		if err != nil {
@@ -326,6 +338,11 @@ func (r *Router) HandleInteraction(s *discordgo.Session, i *discordgo.Interactio
 	}
 
 	data := i.MessageComponentData()
+
+	if strings.HasPrefix(data.CustomID, helpActionPrefix) {
+		r.handleHelpButtonInteraction(s, i, data.CustomID, userID, roleIDs)
+		return
+	}
 
 	// 登録されたハンドラーから適切なものを探す
 	for _, handler := range r.interactionHandlers {
