@@ -220,6 +220,18 @@ func (r *Router) Handle(s *discordgo.Session, m *discordgo.MessageCreate) {
 		return
 	}
 
+	r.handleAdminCommand(s, m, commandName, args, mentionText)
+}
+
+func (r *Router) handleAdminCommand(
+	s *discordgo.Session,
+	m *discordgo.MessageCreate,
+	commandName string,
+	args []string,
+	mentionText string,
+) {
+	logger := logging.FromContext(r.ctx)
+
 	// 未登録コマンド（雑談・呼びかけ）は人格応答＋ボタンを返す
 	handler, exists := r.commands[commandName]
 	if !exists {
@@ -235,7 +247,6 @@ func (r *Router) Handle(s *discordgo.Session, m *discordgo.MessageCreate) {
 		return
 	}
 
-	// 結果を送信
 	// インタラクティブコマンドの場合はコンポーネントも送信
 	var components []discordgo.MessageComponent
 	if commandName == helpCommandName {

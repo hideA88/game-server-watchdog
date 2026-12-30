@@ -219,8 +219,8 @@ func pickFrom(candidates []string, pick func(n int) int) string {
 		return candidates[0]
 	}
 	idx := pick(len(candidates))
-	if idx < 0 || idx >= len(candidates) {
-		idx = 0
+	if idx >= 0 && idx < len(candidates) {
+		return candidates[idx]
 	}
-	return candidates[idx]
+	return candidates[0]
 }
