@@ -120,6 +120,7 @@ dockers:
       - internal
       - pkg
       - config
+      - docker-entrypoint.sh
     build_flag_templates:
       - "--pull"
       - "--label=org.opencontainers.image.created={{.Date}}"
