@@ -8,6 +8,8 @@ import (
 	"github.com/hideA88/game-server-watchdog/pkg/system"
 )
 
+const hostServerLabel = "ホストサーバー"
+
 // buildSystemInfo はシステム情報の表示を生成する
 func (c *MonitorCommand) buildSystemInfo(sysInfo *system.SystemInfo) string {
 	if sysInfo == nil {
@@ -133,21 +135,21 @@ func (c *MonitorCommand) checkAlerts(sysInfo *system.SystemInfo, stats []docker.
 	if sysInfo != nil {
 		if sysInfo.CPUUsagePercent > CPUAlertThreshold {
 			alerts = append(alerts, Alert{
-				Component: "ホストサーバー",
+				Component: hostServerLabel,
 				Message:   "CPU使用率が高い",
 				Value:     sysInfo.CPUUsagePercent,
 			})
 		}
 		if sysInfo.MemoryUsedPercent > MemoryAlertThreshold {
 			alerts = append(alerts, Alert{
-				Component: "ホストサーバー",
+				Component: hostServerLabel,
 				Message:   "メモリ使用率が高い",
 				Value:     sysInfo.MemoryUsedPercent,
 			})
 		}
 		if sysInfo.DiskUsedPercent > DiskAlertThreshold {
 			alerts = append(alerts, Alert{
-				Component: "ホストサーバー",
+				Component: hostServerLabel,
 				Message:   "ディスク使用率が高い",
 				Value:     sysInfo.DiskUsedPercent,
 			})
