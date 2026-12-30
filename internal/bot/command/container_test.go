@@ -474,7 +474,7 @@ func TestContainerCommand_addBasicInfo(t *testing.T) {
 			cmd := NewContainerCommand(&docker.MockComposeService{}, "")
 			var builder strings.Builder
 
-			cmd.addBasicInfo(&builder, tt.container)
+			cmd.addBasicInfo(&builder, tt.container, true)
 			result := builder.String()
 
 			for _, expected := range tt.expectedContains {

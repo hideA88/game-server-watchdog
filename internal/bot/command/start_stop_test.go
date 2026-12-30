@@ -144,3 +144,46 @@ func TestStopCommand_Execute(t *testing.T) {
 		})
 	}
 }
+
+func TestContainerCommand_ExecuteGameStatus_HidesPortsAndID(t *testing.T) {
+	t.Parallel()
+	mockCompose := &docker.MockComposeService{
+		ListContainersFunc: func(_ string) ([]docker.ContainerInfo, error) {
+			return []docker.ContainerInfo{
+				{
+					ID:           "abcdef1234567890",
+					Name:         "minecraft-bedrock-server",
+					Service:      "minecraft",
+					State:        "running",
+					RunningFor:   "8h",
+					HealthStatus: "healthy",
+					Ports:        []string{"19132:19132/udp"},
+				},
+			}, nil
+		},
+		GetContainerStatsFunc: func(_ string) (*docker.ContainerStats, error) {
+			return &docker.ContainerStats{
+				CPUPercent:    12.3,
+				MemoryPercent: 25.0,
+				MemoryUsage:   "4GiB / 16GiB",
+			}, nil
+		},
+	}
+
+	cmd := NewContainerCommand(mockCompose, "docker-compose.yml")
+	got, err := cmd.ExecuteGameStatus("minecraft")
+	if err != nil {
+		t.Fatalf("ExecuteGameStatus() unexpected error = %v", err)
+	}
+
+	for _, forbidden := range []string{"ポート", "19132", "コンテナID", "abcdef123456"} {
+		if strings.Contains(got, forbidden) {
+			t.Errorf("ExecuteGameStatus() leaked %q in output:\n%s", forbidden, got)
+		}
+	}
+	for _, want := range []string{"minecraft-bedrock-server", "running", "healthy", "CPU使用率"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("ExecuteGameStatus() missing %q in output:\n%s", want, got)
+		}
+	}
+}
