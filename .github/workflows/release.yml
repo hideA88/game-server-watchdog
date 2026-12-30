@@ -58,6 +58,8 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GAME_SERVER_DEPLOY_TOKEN }}
         run: |
-          gh workflow run deploy.yml \
-            --repo hideA88/game-server \
-            -f service=game-watchdog
+          gh api \
+            --method POST \
+            repos/hideA88/game-server/actions/workflows/deploy.yml/dispatches \
+            -f ref=main \
+            -f 'inputs[service]=game-watchdog'
