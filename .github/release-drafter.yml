@@ -1,33 +1,23 @@
 name-template: 'v$RESOLVED_VERSION'
 tag-template: 'v$RESOLVED_VERSION'
-change-template: '- $TITLE @$AUTHOR (#$NUMBER)'
 categories:
   - title: 'New Features'
-    labels:
-      - 'feat'
-      - 'enhancement'
+    semver-increment: minor
+    when:
+      - label: 'feat'
+      - label: 'enhancement'
   - title: 'Bug Fixes'
-    labels:
-      - 'fix'
-      - 'bug'
+    semver-increment: patch
+    when:
+      - label: 'fix'
+      - label: 'bug'
   - title: 'Performance Improvements'
-    labels:
-      - 'perf'
+    when:
+      - label: 'perf'
   - title: 'Code Refactoring'
-    labels:
-      - 'refactor'
+    when:
+      - label: 'refactor'
 version-resolver:
-  major:
-    labels:
-      - 'major'
-  minor:
-    labels:
-      - 'minor'
-      - 'feat'
-  patch:
-    labels:
-      - 'patch'
-      - 'fix'
   default: patch
 template: |
   ## Game Server Watchdog v$RESOLVED_VERSION
